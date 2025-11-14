@@ -1,0 +1,212 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>scores</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+</head><body onload="const me=ensureAuth(['teacher','admin','IT']); navActive('nav-sessions'); setup()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="card card-pad" data-animate="0" style="max-width:760px;width:100%">
+      <div class="kicker">enter session scores</div>
+      <div class="form-grid">
+        <div><label>student</label><select id="stSel"></select></div>
+        <div><label>date</label><input id="date" type="date"/></div>
+      </div>
+      <div class="section">
+        <label>categories to record</label>
+        <div class="category-selector" id="sessionCats"></div>
+      </div>
+      <div class="form-grid" id="sessionMetrics"></div>
+      <div class="form-actions section"><button class="btn" onclick="save()">save entry</button></div>
+    </div>
+  </section>
+
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="1">
+      <div class="kicker">recent entries</div>
+      <p class="small" style="margin-bottom:18px">latest ten records per cohort help you check for outliers at a glance.</p>
+      <div class="table-wrap">
+        <table class="table" id="rTable"><thead><tr><th>date</th><th>student</th><th>metrics</th><th>overall</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+let sessionStudents=[];
+function renderSessionCategories(selected=[]){
+  const container=document.getElementById('sessionCats');
+  if(!container) return;
+  container.innerHTML='';
+  METRIC_LIBRARY.forEach(metric=>{
+    const label=document.createElement('label');
+    label.className='category-option';
+    const hint=metric.hint?` title="${metric.hint}"`:'';
+    label.innerHTML=`<input type="checkbox" value="${metric.id}" ${selected.includes(metric.id)?'checked':''}/><span${hint}>${metric.label}</span>`;
+    container.appendChild(label);
+  });
+}
+function sessionSelectedCategories(){
+  return [...document.querySelectorAll('#sessionCats input[type="checkbox"]:checked')].map(input=>input.value);
+}
+function buildSessionInputs(categories, existing={}, meta={}){
+  const container=document.getElementById('sessionMetrics');
+  if(!container) return;
+  container.innerHTML='';
+  categories.forEach(cat=>{
+    const metric=METRIC_LIBRARY.find(m=>m.id===cat);
+    if(cat==='fluency'){
+      const detail=meta?.fluency||{};
+      const defaults={
+        wordsRead:detail.wordsRead??(existing?.fluency?Math.round((existing.fluency/100)*FLUENCY_TARGET):120),
+        errors:detail.errors??3,
+        timeSeconds:detail.timeSeconds??60
+      };
+      const calc=computeFluencyScore(defaults);
+      const wrapper=document.createElement('div');
+      wrapper.className='fluency-block';
+      wrapper.innerHTML=`
+        <label>${metric?metric.label:cat}</label>
+        <div class="fluency-panel" data-fluency-section>
+          <div class="fluency-grid">
+            <div><span class="field-label">words attempted</span><input type="number" min="0" value="${defaults.wordsRead}" data-fluency-field="wordsRead"/></div>
+            <div><span class="field-label">errors</span><input type="number" min="0" value="${defaults.errors}" data-fluency-field="errors"/></div>
+            <div><span class="field-label">time (seconds)</span><input type="number" min="1" value="${defaults.timeSeconds}" data-fluency-field="timeSeconds"/></div>
+          </div>
+          <div class="fluency-preview">calculated wcpm <strong data-fluency-wcpm>${calc.wcpm}</strong> • scaled score <strong data-fluency-score>${calc.score}</strong></div>
+          <input type="hidden" data-metric="fluency" value="${existing?.fluency??calc.score}"/>
+        </div>`;
+      container.appendChild(wrapper);
+      const section=wrapper.querySelector('[data-fluency-section]');
+      section.querySelectorAll('[data-fluency-field]').forEach(input=>{
+        input.addEventListener('input',()=>updateFluencySection(section));
+      });
+    }else{
+      const value=(existing&&existing[cat]!=null)?existing[cat]:70;
+      const div=document.createElement('div');
+      div.innerHTML=`<label>${metric?metric.label:cat}</label><input type="number" min="0" max="100" value="${value}" data-metric="${cat}"/>`;
+      container.appendChild(div);
+    }
+  });
+}
+function updateFluencySection(section){
+  if(!section) return;
+  const words=Number(section.querySelector('[data-fluency-field="wordsRead"]').value)||0;
+  const errors=Number(section.querySelector('[data-fluency-field="errors"]').value)||0;
+  const timeSeconds=Number(section.querySelector('[data-fluency-field="timeSeconds"]').value)||60;
+  const calc=computeFluencyScore({wordsRead:words,errors,timeSeconds});
+  section.querySelector('[data-fluency-wcpm]').textContent=calc.wcpm;
+  section.querySelector('[data-fluency-score]').textContent=calc.score;
+  const hidden=section.querySelector('[data-metric="fluency"]');
+  if(hidden) hidden.value=calc.score;
+}
+function readFluencyMeta(){
+  const section=document.querySelector('[data-fluency-section]');
+  if(!section) return null;
+  const words=Number(section.querySelector('[data-fluency-field="wordsRead"]').value)||0;
+  const errors=Number(section.querySelector('[data-fluency-field="errors"]').value)||0;
+  const timeSeconds=Number(section.querySelector('[data-fluency-field="timeSeconds"]').value)||60;
+  const calc=computeFluencyScore({wordsRead:words,errors,timeSeconds});
+  return {wordsRead:words,errors,timeSeconds,wcpm:calc.wcpm,score:calc.score};
+}
+function formatMetrics(metrics, meta={}){
+  const entries=Object.entries(metrics||{});
+  if(!entries.length) return '—';
+  return entries.map(([key,val])=>{
+    const label=METRIC_LIBRARY.find(m=>m.id===key)?.label||key;
+    if(key==='fluency'){
+      const wcpm=meta?.fluency?.wcpm;
+      return wcpm?`${label} ${val} (wcpm ${wcpm})`:`${label} ${val}`;
+    }
+    return `${label} ${val}`;
+  }).join(' • ');
+}
+function setup(){
+  const me=Auth.me();
+  sessionStudents=(me.role==='teacher')? API.students({cohortId:me.cohortId}):API.students();
+  const sel=document.getElementById('stSel'); sel.innerHTML='';
+  sessionStudents.forEach(s=>{const option=document.createElement('option'); option.value=s.id; option.textContent=s.name; sel.appendChild(option);});
+  if(sessionStudents.length){ sel.value=sessionStudents[0].id; }
+  date.valueAsDate=new Date();
+  updateSessionForm();
+  sel.onchange=updateSessionForm;
+  renderRecent();
+}
+function updateSessionForm(){
+  const studentId=stSel.value;
+  const student=sessionStudents.find(s=>s.id===studentId);
+  if(!student){ renderSessionCategories([]); buildSessionInputs([],{}); return; }
+  const categories=student.categories?.length?student.categories:DEFAULT_CATEGORIES;
+  renderSessionCategories(categories);
+  const previous=API.sessions({studentId}).slice(-1)[0]||null;
+  const baseline=API.baseline(studentId);
+  const metrics=previous?.metrics||{};
+  const meta=previous?.meta||baseline?.meta||{};
+  buildSessionInputs(categories,metrics,meta);
+  const catContainer=document.getElementById('sessionCats');
+  catContainer.onchange=()=>{
+    const selected=sessionSelectedCategories();
+    if(!selected.length){ return; }
+    const currentValues={};
+    const currentMeta={};
+    document.querySelectorAll('#sessionMetrics [data-metric]').forEach(input=>{currentValues[input.dataset.metric]=Number(input.value||0);});
+    const fluencyMeta=readFluencyMeta();
+    if(fluencyMeta) currentMeta.fluency=fluencyMeta;
+    buildSessionInputs(selected,currentValues,currentMeta);
+  };
+}
+function save(){
+  const me=Auth.me();
+  const studentId=stSel.value;
+  if(!studentId) return;
+  const categories=sessionSelectedCategories();
+  if(!categories.length) return alert('choose at least one category');
+  const metrics={};
+  document.querySelectorAll('#sessionMetrics [data-metric]').forEach(input=>{metrics[input.dataset.metric]=Math.max(0,Math.min(100,Number(input.value)||0));});
+  const meta={};
+  const fluencyMeta=readFluencyMeta();
+  if(fluencyMeta) meta.fluency=fluencyMeta;
+  const student=sessionStudents.find(s=>s.id===studentId);
+  const cohortId=student?.cohortId || me.cohortId;
+  API.addSession({studentId, cohortId, date:date.value, metrics, meta});
+  renderRecent();
+}
+function renderRecent(){
+  const me=Auth.me();
+  const body=document.querySelector('#rTable tbody'); body.innerHTML='';
+  const studentsMap=Object.fromEntries(API.students().map(s=>[s.id,s.name]));
+  const sessions=(me.role==='teacher')? API.sessions({cohortId:me.cohortId}):API.sessions();
+  sessions.slice(-10).reverse().forEach(r=>{
+    const tr=document.createElement('tr');
+    const metricCopy=formatMetrics(r.metrics,r.meta||{});
+    tr.innerHTML=`<td>${r.date}</td><td>${studentsMap[r.studentId]||'—'}</td><td>${metricCopy}</td><td>${overallFrom(r)}</td>`;
+    body.appendChild(tr);
+  });
+}
+</script>
+
+</body></html>

@@ -1,0 +1,243 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>admin</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head><body onload="const me=ensureAuth(['admin','IT']); navActive('nav-admin'); render()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="grid cols-3 center">
+      <div class="card card-pad" data-animate="0">
+        <div class="kicker">add cohort</div>
+        <div class="form-grid">
+          <div><label>name</label><input id="coName" placeholder="e.g., sunshine 2025"/></div>
+        </div>
+        <div class="form-actions section"><button class="btn" onclick="addCohort()">add</button></div>
+      </div>
+      <div class="card card-pad" data-animate="1">
+        <div class="kicker">add teacher</div>
+        <div class="form-grid">
+          <div><label>name</label><input id="tName" placeholder="full name"/></div>
+          <div><label>email</label><input id="tEmail" placeholder="name@indie.edu"/></div>
+          <div><label>cohort</label><select id="tCoh"></select></div>
+        </div>
+        <div class="form-actions section"><button class="btn" onclick="addTeacher()">add</button></div>
+      </div>
+      <div class="card card-pad" data-animate="2">
+        <div class="kicker">data</div>
+        <p class="small" style="margin-bottom:18px">export the current demo data set or reset to reseed sample content.</p>
+        <div class="chips">
+          <button class="btn secondary" onclick="exportDb()">export json</button>
+          <button class="btn ghost" onclick="if(confirm('reset demo data?')){localStorage.clear(); location.reload();}">reset demo</button>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="0" style="max-width:1000px">
+      <div class="kicker">analytics studio</div>
+      <p class="small" style="margin-bottom:18px">choose a comparison lens and stack sites, students, teachers or instruments on the same timeline.</p>
+      <div class="form-grid" style="margin-bottom:18px">
+        <div><label>view</label><select id="adminView"></select></div>
+      </div>
+      <div class="section">
+        <label>focus</label>
+        <div class="category-selector" id="adminPicker"></div>
+      </div>
+      <div class="chart-wrap tall"><canvas id="adminChart"></canvas></div>
+    </div>
+  </section>
+
+  <section class="page-band">
+    <div class="grid cols-2 stretch">
+      <div class="card card-pad" data-animate="1">
+        <div class="kicker">cohorts</div>
+        <div class="table-wrap">
+          <table class="table" id="coTable"><thead><tr><th>name</th><th>students</th><th>teachers</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+      <div class="card card-pad" data-animate="2">
+        <div class="kicker">teachers</div>
+        <div class="table-wrap">
+          <table class="table" id="tTable"><thead><tr><th>name</th><th>email</th><th>cohort</th></tr></thead><tbody></tbody></table>
+        </div>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+let charts=[];
+let chartTheme=null;
+let adminState={view:'sites',selections:new Set()};
+function render(){
+  const styles=getComputedStyle(document.documentElement);
+  chartTheme={
+    accent:styles.getPropertyValue('--accent').trim()||'#0ea5e9',
+    accentSoft:styles.getPropertyValue('--accent-soft').trim()||'rgba(14,165,233,.12)',
+    inkMuted:styles.getPropertyValue('--ink-muted').trim()||'#64748b',
+    inkSoft:styles.getPropertyValue('--ink-soft').trim()||'#475569',
+    border:styles.getPropertyValue('--border').trim()||'rgba(15,23,42,.08)',
+    palette:['#0ea5e9','#38bdf8','#22d3ee','#818cf8','#f97316','#14b8a6','#a855f7','#f472b6']
+  };
+  const cohSel=document.getElementById('tCoh'); cohSel.innerHTML=''; API.cohorts().forEach(c=>{const o=document.createElement('option'); o.value=c.id; o.textContent=c.name; cohSel.appendChild(o)});
+  renderTables();
+  buildAdminControls();
+  updateAdminChart();
+}
+function renderTables(){
+  const coBody=document.querySelector('#coTable tbody'); coBody.innerHTML='';
+  const tBody=document.querySelector('#tTable tbody'); tBody.innerHTML='';
+  const cohorts=API.cohorts(); const teachers=API.teachers();
+  cohorts.forEach(c=>{
+    const sCount=API.students({cohortId:c.id}).length;
+    const tCount=teachers.filter(t=>t.cohortId===c.id && t.role==='teacher').length;
+    coBody.insertAdjacentHTML('beforeend', `<tr><td>${c.name}</td><td>${sCount}</td><td>${tCount}</td></tr>`);
+  });
+  teachers.filter(t=>t.role==='teacher').forEach(t=>{
+    const cohortName=cohorts.find(c=>c.id===t.cohortId)?.name||'—';
+    tBody.insertAdjacentHTML('beforeend', `<tr><td>${t.name}</td><td>${t.email}</td><td>${cohortName}</td></tr>`);
+  });
+}
+function addCohort(){ const name=coName.value.trim(); if(!name) return; const arr=API.cohorts(); arr.push({id:db.uid('co'), name}); db.set('cohorts',arr); coName.value=''; render(); }
+function addTeacher(){ const t={id:db.uid('u'), name:tName.value.trim(), role:'teacher', cohortId:tCoh.value, email:tEmail.value.trim()}; const arr=API.teachers(); arr.push(t); db.set('teachers',arr); tName.value=''; tEmail.value=''; render(); }
+function exportDb(){ const data={cohorts:API.cohorts(), students:API.students(), teachers:API.teachers(), baselines:db.get('baselines',[]), sessions:API.sessions(), surveys:API.surveys()}; const blob=new Blob([JSON.stringify(data,null,2)],{type:'application/json'}); const url=URL.createObjectURL(blob); const a=document.createElement('a'); a.href=url; a.download='indie_literacy_demo_export_v6.json'; a.click(); URL.revokeObjectURL(url); }
+function metricLabel(id){ if(id==='fluency') return 'fluency (scaled wcpm)'; return METRIC_LIBRARY.find(m=>m.id===id)?.label||id; }
+function buildAdminControls(){
+  const viewSelect=document.getElementById('adminView');
+  viewSelect.innerHTML='';
+  const views=[{id:'sites',label:'sites'},{id:'students',label:'students'},{id:'teachers',label:'teachers'},{id:'metrics',label:'instruments'}];
+  views.forEach(v=>{const option=document.createElement('option'); option.value=v.id; option.textContent=v.label; viewSelect.appendChild(option);});
+  if(!views.find(v=>v.id===adminState.view)) adminState.view='sites';
+  viewSelect.value=adminState.view;
+  viewSelect.onchange=e=>{adminState.view=e.target.value; adminState.selections.clear(); buildAdminPicker(); updateAdminChart();};
+  buildAdminPicker();
+}
+function buildAdminPicker(){
+  const container=document.getElementById('adminPicker');
+  container.innerHTML='';
+  let options=[];
+  if(adminState.view==='sites') options=API.cohorts().map(c=>({id:c.id,label:c.name}));
+  if(adminState.view==='students') options=API.students().map(s=>({id:s.id,label:s.name}));
+  if(adminState.view==='teachers') options=API.teachers().filter(t=>t.role==='teacher').map(t=>({id:t.id,label:t.name,cohort:t.cohortId}));
+  if(adminState.view==='metrics') options=METRIC_LIBRARY.map(m=>({id:m.id,label:m.label}));
+  if(!adminState.selections.size){ options.slice(0,Math.min(4,options.length)).forEach(opt=>adminState.selections.add(opt.id)); }
+  options.forEach((opt,index)=>{
+    const label=document.createElement('label'); label.className='category-option';
+    const checked=adminState.selections.has(opt.id);
+    label.innerHTML=`<input type="checkbox" value="${opt.id}" ${checked?'checked':''}/><span>${opt.label}</span>`;
+    label.querySelector('input').addEventListener('change',e=>{
+      if(e.target.checked){ adminState.selections.add(opt.id);} else { adminState.selections.delete(opt.id);} if(!adminState.selections.size){ adminState.selections.add(opt.id); e.target.checked=true; } updateAdminChart();
+    });
+    container.appendChild(label);
+  });
+}
+function colorForIndex(i){ return chartTheme.palette[i % chartTheme.palette.length]; }
+function updateAdminChart(){
+  charts.forEach(c=>c.destroy()); charts=[];
+  const ctx=document.getElementById('adminChart');
+  const view=adminState.view;
+  const selections=[...adminState.selections];
+  const datasets=[];
+  let labels=[];
+  if(view==='sites'){
+    const cohorts=API.cohorts();
+    const entries=selections.map(id=>{
+      const site=cohorts.find(c=>c.id===id);
+      const sessions=API.sessions({cohortId:id});
+      const byDate={}; sessions.forEach(r=>{(byDate[r.date]||(byDate[r.date]=[])).push(r);});
+      return {id,label:site?site.name:'site',byDate};
+    });
+    labels=Array.from(new Set(entries.flatMap(entry=>Object.keys(entry.byDate)))).sort();
+    entries.forEach((entry,i)=>{
+      const data=labels.map(date=>{
+        const rows=entry.byDate[date]||[];
+        const vals=rows.map(overallFrom).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+      datasets.push({label:entry.label,data,tension:.35,spanGaps:true,borderWidth:3,borderColor:colorForIndex(i),backgroundColor:colorForIndex(i)+'22',fill:false});
+    });
+  } else if(view==='students'){
+    const students=API.students();
+    const entries=selections.map(id=>{
+      const student=students.find(s=>s.id===id);
+      const sessions=API.sessions({studentId:id});
+      const byDate={}; sessions.forEach(r=>{(byDate[r.date]||(byDate[r.date]=[])).push(r);});
+      return {id,label:student?student.name:'student',byDate};
+    });
+    labels=Array.from(new Set(entries.flatMap(entry=>Object.keys(entry.byDate)))).sort();
+    entries.forEach((entry,i)=>{
+      const data=labels.map(date=>{
+        const rows=entry.byDate[date]||[];
+        const vals=rows.map(overallFrom).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+      datasets.push({label:entry.label,data,tension:.35,spanGaps:true,borderWidth:3,borderColor:colorForIndex(i),backgroundColor:colorForIndex(i)+'22',fill:false});
+    });
+  } else if(view==='teachers'){
+    const teachers=API.teachers().filter(t=>t.role==='teacher');
+    const entries=selections.map(id=>{
+      const teacher=teachers.find(t=>t.id===id);
+      const cohortId=teacher?.cohortId||null;
+      const sessions=cohortId? API.sessions({cohortId}):[];
+      const byDate={}; sessions.forEach(r=>{(byDate[r.date]||(byDate[r.date]=[])).push(r);});
+      return {id,label:teacher?teacher.name:'teacher',byDate};
+    });
+    labels=Array.from(new Set(entries.flatMap(entry=>Object.keys(entry.byDate)))).sort();
+    entries.forEach((entry,i)=>{
+      const data=labels.map(date=>{
+        const rows=entry.byDate[date]||[];
+        const vals=rows.map(overallFrom).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+      datasets.push({label:entry.label,data,tension:.35,spanGaps:true,borderWidth:3,borderColor:colorForIndex(i),backgroundColor:colorForIndex(i)+'22',fill:false});
+    });
+  } else if(view==='metrics'){
+    const sessions=API.sessions();
+    const byDate={}; sessions.forEach(r=>{(byDate[r.date]||(byDate[r.date]=[])).push(r);});
+    labels=Object.keys(byDate).sort();
+    selections.forEach((id,i)=>{
+      const data=labels.map(date=>{
+        const rows=byDate[date]||[];
+        const vals=rows.map(r=>metricValue(r,id)).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+      datasets.push({label:metricLabel(id),data,tension:.35,spanGaps:true,borderWidth:3,borderColor:colorForIndex(i),backgroundColor:colorForIndex(i)+'22',fill:false});
+    });
+  }
+  const allValues=datasets.flatMap(ds=>ds.data||[]).filter(v=>typeof v==='number');
+  const suggestedMax=allValues.length?Math.ceil((Math.max(...allValues)+10)/10)*10:100;
+  charts.push(new Chart(ctx,{type:'line',data:{labels,datasets},options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+    scales:{x:{title:{display:true,text:'date'},grid:{color:chartTheme.border},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}},
+           y:{min:0,suggestedMax,title:{display:true,text:'score (scaled 0–100)'},grid:{color:chartTheme.border},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}}},
+    plugins:{legend:{position:'top',labels:{usePointStyle:true,color:chartTheme.inkSoft,font:{family:'DM Sans',size:12}}}}}}));
+}
+</script>
+
+</body></html>

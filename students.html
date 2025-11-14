@@ -1,0 +1,259 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>students</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+</head><body onload="initStudentsPage()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="grid cols-2 stretch">
+      <div class="card card-pad" data-animate="0">
+        <div class="kicker">add student</div>
+        <div class="form-grid">
+          <div><label>full name</label><input id="sName" placeholder="e.g., jordan smith"/></div>
+          <div><label>cohort</label><select id="sCohort"></select></div>
+        </div>
+        <div class="section">
+          <label>categories to track</label>
+          <div class="category-selector" id="sCats"></div>
+          <p class="small">select the literacy instruments this learner will be measured against.</p>
+        </div>
+        <div class="form-actions section"><button class="btn" onclick="addStudent()">add</button></div>
+      </div>
+      <div class="card card-pad" data-animate="1">
+        <div class="kicker">set or edit baseline</div>
+        <div class="form-grid">
+          <div><label>student</label><select id="bStudent"></select></div>
+          <div><label>date</label><input id="bDate" type="date"/></div>
+        </div>
+        <div class="section">
+          <label>categories for this student</label>
+          <div class="category-selector" id="bCats"></div>
+        </div>
+        <div class="form-grid" id="bMetrics"></div>
+        <div class="form-actions section"><button class="btn" onclick="saveBaseline()">save baseline</button></div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="2">
+      <div class="kicker">students</div>
+      <p class="small" style="margin-bottom:18px">quickly skim the roster and jump into detailed reports when needed.</p>
+      <div class="table-wrap">
+        <table class="table" id="sTable">
+          <thead><tr><th>name</th><th>cohort</th><th>tier</th><th>categories</th><th>baseline</th><th>sessions</th><th></th></tr></thead>
+          <tbody></tbody>
+        </table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+let studentCache=[];
+let newStudentCategories=[];
+
+function initStudentsPage(){
+  const me=ensureAuth(['teacher','admin','IT']);
+  if(!me) return;
+  navActive('nav-students');
+  newStudentCategories=[...DEFAULT_CATEGORIES];
+  renderStudents();
+}
+function renderCategoryOptions(containerId, selected=[]){
+  const container=document.getElementById(containerId);
+  if(!container) return;
+  container.innerHTML='';
+  METRIC_LIBRARY.forEach(metric=>{
+    const label=document.createElement('label');
+    label.className='category-option';
+    const hint=metric.hint?` title="${metric.hint}"`:'';
+    label.innerHTML=`<input type="checkbox" value="${metric.id}" ${selected.includes(metric.id)?'checked':''}/><span${hint}>${metric.label}</span>`;
+    container.appendChild(label);
+  });
+}
+function getSelectedCategories(containerId){
+  return [...document.querySelectorAll(`#${containerId} input[type="checkbox"]:checked`)].map(input=>input.value);
+}
+function buildMetricInputs(containerId,categories,metrics={},meta={}){
+  const container=document.getElementById(containerId);
+  if(!container) return;
+  container.innerHTML='';
+  categories.forEach(cat=>{
+    const metric=METRIC_LIBRARY.find(m=>m.id===cat);
+    if(cat==='fluency'){
+      const detail=meta?.fluency||{};
+      const defaults={
+        wordsRead:detail.wordsRead??(metrics?.fluency?Math.round((metrics.fluency/100)*FLUENCY_TARGET):120),
+        errors:detail.errors??3,
+        timeSeconds:detail.timeSeconds??60
+      };
+      const calc=computeFluencyScore(defaults);
+      const wrapper=document.createElement('div');
+      wrapper.className='fluency-block';
+      wrapper.innerHTML=`
+        <label>${metric?metric.label:cat}</label>
+        <div class="fluency-panel" data-fluency-section>
+          <div class="fluency-grid">
+            <div><span class="field-label">words attempted</span><input type="number" min="0" value="${defaults.wordsRead}" data-fluency-field="wordsRead"/></div>
+            <div><span class="field-label">errors</span><input type="number" min="0" value="${defaults.errors}" data-fluency-field="errors"/></div>
+            <div><span class="field-label">time (seconds)</span><input type="number" min="1" value="${defaults.timeSeconds}" data-fluency-field="timeSeconds"/></div>
+          </div>
+          <div class="fluency-preview">calculated wcpm <strong data-fluency-wcpm>${calc.wcpm}</strong> • scaled score <strong data-fluency-score>${calc.score}</strong></div>
+          <input type="hidden" data-metric="fluency" value="${metrics?.fluency??calc.score}"/>
+        </div>`;
+      container.appendChild(wrapper);
+      const section=wrapper.querySelector('[data-fluency-section]');
+      section.querySelectorAll('[data-fluency-field]').forEach(input=>{
+        input.addEventListener('input',()=>updateFluencySection(section));
+      });
+    }else{
+      const value=(metrics&&metrics[cat]!=null)?metrics[cat]:60;
+      const div=document.createElement('div');
+      div.innerHTML=`<label>${metric?metric.label:cat}</label><input type="number" min="0" max="100" value="${value}" data-metric="${cat}"/>`;
+      container.appendChild(div);
+    }
+  });
+}
+function updateFluencySection(section){
+  if(!section) return;
+  const words=Number(section.querySelector('[data-fluency-field="wordsRead"]').value)||0;
+  const errors=Number(section.querySelector('[data-fluency-field="errors"]').value)||0;
+  const timeSeconds=Number(section.querySelector('[data-fluency-field="timeSeconds"]').value)||60;
+  const calc=computeFluencyScore({wordsRead:words,errors,timeSeconds});
+  section.querySelector('[data-fluency-wcpm]').textContent=calc.wcpm;
+  section.querySelector('[data-fluency-score]').textContent=calc.score;
+  const hidden=section.querySelector('[data-metric="fluency"]');
+  if(hidden) hidden.value=calc.score;
+}
+function readFluencyMeta(containerId){
+  const section=document.querySelector(`#${containerId} [data-fluency-section]`);
+  if(!section) return null;
+  const words=Number(section.querySelector('[data-fluency-field="wordsRead"]').value)||0;
+  const errors=Number(section.querySelector('[data-fluency-field="errors"]').value)||0;
+  const timeSeconds=Number(section.querySelector('[data-fluency-field="timeSeconds"]').value)||60;
+  const calc=computeFluencyScore({wordsRead:words,errors,timeSeconds});
+  return {wordsRead:words,errors,timeSeconds,wcpm:calc.wcpm,score:calc.score};
+}
+function formatCategories(ids){
+  if(!ids || !ids.length) return '—';
+  return ids.map(id=>METRIC_LIBRARY.find(m=>m.id===id)?.label||id).join(', ');
+}
+function formatMetrics(metrics, meta={}){
+  const entries=Object.entries(metrics||{});
+  if(!entries.length) return '—';
+  return entries.map(([key,val])=>{
+    const label=METRIC_LIBRARY.find(m=>m.id===key)?.label||key;
+    if(key==='fluency'){
+      const wcpm=meta?.fluency?.wcpm;
+      return wcpm?`${label} ${val} (wcpm ${wcpm})`:`${label} ${val}`;
+    }
+    return `${label} ${val}`;
+  }).join(' • ');
+}
+function renderStudents(){
+  const me=Auth.me();
+  const cohorts=API.cohorts();
+  const cohortSelect=document.getElementById('sCohort');
+  cohortSelect.innerHTML='';
+  const availableCohorts=(me.role==='teacher')? cohorts.filter(c=>c.id===me.cohortId):cohorts;
+  availableCohorts.forEach(c=>{const option=document.createElement('option'); option.value=c.id; option.textContent=c.name; cohortSelect.appendChild(option);});
+  cohortSelect.value=availableCohorts[0]?.id||'';
+  studentCache=(me.role==='teacher')? API.students({cohortId:me.cohortId}):API.students();
+  const studentSelect=document.getElementById('bStudent');
+  studentSelect.innerHTML='';
+  studentCache.forEach(s=>{const option=document.createElement('option'); option.value=s.id; option.textContent=s.name; studentSelect.appendChild(option);});
+  if(studentCache.length){ studentSelect.value=studentCache[0].id; }
+  renderCategoryOptions('sCats', newStudentCategories);
+  bDate.valueAsDate=new Date();
+  updateBaselineForm();
+  studentSelect.onchange=updateBaselineForm;
+  renderStudentTable();
+}
+function updateBaselineForm(){
+  const studentId=bStudent.value;
+  if(!studentId){ renderCategoryOptions('bCats', DEFAULT_CATEGORIES); buildMetricInputs('bMetrics', DEFAULT_CATEGORIES, {}); return; }
+  const student=studentCache.find(s=>s.id===studentId);
+  const baseline=student? API.baseline(student.id):null;
+  const defaultCats=student?.categories?.length?student.categories:DEFAULT_CATEGORIES;
+  const baselineCats=baseline&&Object.keys(baseline.metrics||{}).length? Object.keys(baseline.metrics):defaultCats;
+  renderCategoryOptions('bCats', baselineCats);
+  buildMetricInputs('bMetrics', baselineCats, baseline?.metrics||{}, baseline?.meta||{});
+  const catContainer=document.getElementById('bCats');
+  catContainer.onchange=()=>{
+    const selected=getSelectedCategories('bCats');
+    if(!selected.length){ return; }
+    const currentValues={};
+    const currentMeta={};
+    document.querySelectorAll('#bMetrics [data-metric]').forEach(input=>{currentValues[input.dataset.metric]=Number(input.value||0);});
+    const fluencyMeta=readFluencyMeta('bMetrics');
+    if(fluencyMeta) currentMeta.fluency=fluencyMeta;
+    const merged={...(baseline?.metrics||{}),...currentValues};
+    buildMetricInputs('bMetrics', selected, merged, currentMeta);
+  };
+}
+function renderStudentTable(){
+  const body=document.querySelector('#sTable tbody');
+  body.innerHTML='';
+  const cohortMap=Object.fromEntries(API.cohorts().map(c=>[c.id,c.name]));
+  studentCache.forEach(student=>{
+    const baseline=API.baseline(student.id);
+    const sessions=API.sessions({studentId:student.id}).length;
+    const row=document.createElement('tr');
+    row.innerHTML=`<td>${student.name}</td><td>${cohortMap[student.cohortId]||'—'}</td><td>${student.tier||'Tier 3'}</td><td>${formatCategories(student.categories)}</td><td>${formatMetrics(baseline?.metrics||{}, baseline?.meta||{})}</td><td>${sessions}</td><td><a class='btn secondary' href='reports.html?student=${student.id}'>report</a></td>`;
+    body.appendChild(row);
+  });
+}
+function addStudent(){
+  const name=sName.value.trim();
+  if(!name) return alert('enter a name');
+  const me=Auth.me();
+  const cohort=(me.role==='teacher')? me.cohortId : sCohort.value;
+  const categories=getSelectedCategories('sCats');
+  if(!categories.length) return alert('choose at least one category');
+  API.addStudent({name, cohortId:cohort, categories});
+  sName.value='';
+  newStudentCategories=categories;
+  renderCategoryOptions('sCats', newStudentCategories);
+  renderStudents();
+}
+function saveBaseline(){
+  const studentId=bStudent.value;
+  if(!studentId) return;
+  const categories=getSelectedCategories('bCats');
+  if(!categories.length) return alert('choose at least one category');
+  const metrics={};
+  document.querySelectorAll('#bMetrics [data-metric]').forEach(input=>{ metrics[input.dataset.metric]=Math.max(0,Math.min(100,Number(input.value)||0)); });
+  const meta={};
+  const fluencyMeta=readFluencyMeta('bMetrics');
+  if(fluencyMeta) meta.fluency=fluencyMeta;
+  API.setBaseline({studentId, date:bDate.value, metrics, categories, meta});
+  renderStudents();
+}
+</script>
+</body></html>

@@ -1,0 +1,212 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>reports</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head><body onload="const me=ensureAuth(['teacher','admin','IT']); navActive('nav-reports'); render()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="0">
+      <div class="kicker">student progress</div>
+      <p class="small" style="margin-bottom:18px">select a learner and toggle the instruments you want to see over time.</p>
+      <div class="form-grid" style="margin-bottom:18px">
+        <div><label>student</label><select id="repStudent"></select></div>
+      </div>
+      <div class="section">
+        <label>metrics to display</label>
+        <div class="category-selector" id="metricFilters"></div>
+      </div>
+      <div class="chart-wrap tall"><canvas id="studentTrend"></canvas></div>
+    </div>
+  </section>
+
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="1">
+      <div class="kicker">cohort overview</div>
+      <p class="small" style="margin-bottom:18px">compare the latest overall score for every student in a cohort.</p>
+      <div class="form-grid" style="margin-bottom:18px">
+        <div><label>cohort</label><select id="repCohort"></select></div>
+      </div>
+      <div class="chart-wrap"><canvas id="cohortBar"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+let charts=[];
+let chartTheme=null;
+let selectedMetrics=new Set();
+function metricLabel(id){
+  if(id==='fluency') return 'fluency (scaled wcpm)';
+  if(id==='overall') return 'overall';
+  if(id==='engagement') return 'engagement pulse';
+  if(id==='impact') return 'impact reflection';
+  return METRIC_LIBRARY.find(m=>m.id===id)?.label||id;
+}
+function render(){
+  const me=Auth.me();
+  const styles=getComputedStyle(document.documentElement);
+  chartTheme={
+    accent:styles.getPropertyValue('--accent').trim()||'#0ea5e9',
+    accentSoft:styles.getPropertyValue('--accent-soft').trim()||'rgba(14,165,233,.12)',
+    inkSoft:styles.getPropertyValue('--ink-soft').trim()||'#475569',
+    inkMuted:styles.getPropertyValue('--ink-muted').trim()||'#64748b',
+    border:styles.getPropertyValue('--border').trim()||'rgba(15,23,42,.08)',
+    palette:['#0ea5e9','#38bdf8','#22d3ee','#818cf8','#f97316','#14b8a6','#a855f7']
+  };
+  const cohorts=API.cohorts();
+  const cohortOptions=[{id:'all',name:'all sites'}].concat(cohorts);
+  repCohort.innerHTML='';
+  cohortOptions.forEach(c=>{const option=document.createElement('option'); option.value=c.id; option.textContent=c.name; repCohort.appendChild(option);});
+  repCohort.value=me.cohortId||'all';
+  populateStudentSelect();
+  repCohort.onchange=()=>{populateStudentSelect(true);};
+  repStudent.onchange=()=>{buildMetricFilters(true); updateCharts();};
+}
+function studentsForSelectedCohort(){
+  const cohortId=repCohort.value;
+  if(cohortId==='all') return API.students();
+  return API.students({cohortId});
+}
+function populateStudentSelect(reset=false){
+  const students=studentsForSelectedCohort();
+  repStudent.innerHTML='';
+  students.forEach(s=>{const option=document.createElement('option'); option.value=s.id; option.textContent=s.name; repStudent.appendChild(option);});
+  if(students.length){ repStudent.value=students[0].id; }
+  buildMetricFilters(reset);
+  updateCharts();
+}
+function buildMetricFilters(reset=false){
+  const student=API.students().find(s=>s.id===repStudent.value);
+  const categories=student?.categories?.length?student.categories:DEFAULT_CATEGORIES;
+  const available=new Set([...categories,'overall','engagement','impact']);
+  if(reset || !selectedMetrics.size){
+    selectedMetrics=new Set(available);
+  }else{
+    selectedMetrics=new Set([...selectedMetrics].filter(id=>available.has(id)));
+    if(!selectedMetrics.size){ available.forEach(id=>selectedMetrics.add(id)); }
+  }
+  const container=document.getElementById('metricFilters');
+  container.innerHTML='';
+  const palette=[...chartTheme.palette];
+  available.forEach(id=>{
+    const label=document.createElement('label');
+    label.className='category-option';
+    const checked=selectedMetrics.has(id);
+    label.innerHTML=`<input type="checkbox" value="${id}" ${checked?'checked':''}/><span>${metricLabel(id)}</span>`;
+    label.querySelector('input').addEventListener('change',e=>{
+      if(e.target.checked){ selectedMetrics.add(id);} else { selectedMetrics.delete(id); }
+      if(!selectedMetrics.size){ selectedMetrics.add(id); e.target.checked=true; }
+      updateCharts();
+    });
+    container.appendChild(label);
+  });
+}
+function updateCharts(){
+  charts.forEach(c=>c.destroy()); charts=[];
+  drawStudent();
+  drawCohort();
+}
+function drawStudent(){
+  const studentId=repStudent.value;
+  const student=API.students().find(s=>s.id===studentId);
+  const categories=student?.categories?.length?student.categories:DEFAULT_CATEGORIES;
+  const sessions=API.sessions({studentId});
+  const surveys=API.surveys({studentId});
+  const labels=Array.from(new Set([...sessions.map(r=>r.date),...surveys.map(s=>s.date)])).sort();
+  const palette=[...chartTheme.palette];
+  const datasets=[];
+  [...selectedMetrics].forEach((id,index)=>{
+    let color=palette[index%palette.length];
+    if(id==='overall'){ color='#0f172a'; }
+    if(id==='engagement'){ color='#a855f7'; }
+    if(id==='impact'){ color='#f97316'; }
+    let data=[];
+    if(id==='engagement'){
+      const byDate={};
+      surveys.forEach(row=>{(byDate[row.date]||(byDate[row.date]=[])).push(typeof row.engagementAvg==='number'?row.engagementAvg:row.total);});
+      data=labels.map(date=>{
+        const vals=byDate[date]||[];
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+    }else if(id==='impact'){
+      const byDate={};
+      surveys.forEach(row=>{(byDate[row.date]||(byDate[row.date]=[])).push(typeof row.impactAvg==='number'?row.impactAvg:null);});
+      data=labels.map(date=>{
+        const vals=(byDate[date]||[]).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+    }else if(id==='overall'){
+      data=labels.map(date=>{
+        const rows=sessions.filter(r=>r.date===date);
+        const vals=rows.map(overallFrom).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+    }else{
+      data=labels.map(date=>{
+        const rows=sessions.filter(r=>r.date===date);
+        const vals=rows.map(r=>metricValue(r,id)).filter(v=>typeof v==='number');
+        return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+      });
+    }
+    datasets.push({label:id==='engagement'?'engagement pulse':metricLabel(id),data,tension:.4,spanGaps:true,borderWidth:3,borderColor:color,backgroundColor:color+'22',fill:false});
+  });
+  charts.push(new Chart(document.getElementById('studentTrend'),{
+    type:'line',
+    data:{labels,datasets},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      scales:{x:{title:{display:true,text:'date'},grid:{color:chartTheme.border},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}},
+             y:{min:0,suggestedMax:computeSuggestedMax(datasets),title:{display:true,text:'score (scaled 0–100)'},grid:{color:chartTheme.border},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}}},
+      plugins:{legend:{position:'top',labels:{usePointStyle:true,color:chartTheme.inkSoft,font:{family:'DM Sans',size:12}}}}
+    }
+  }));
+}
+function drawCohort(){
+  const cohortId=repCohort.value;
+  const students=cohortId==='all'? API.students():API.students({cohortId});
+  const labels=students.map(s=>s.name);
+  const values=students.map(s=>{
+    const rows=API.sessions({studentId:s.id});
+    const last=rows[rows.length-1];
+    return last? overallFrom(last):0;
+  });
+  charts.push(new Chart(cohortBar,{type:'bar',data:{labels,datasets:[{label:'overall (0–100)',data:values,backgroundColor:chartTheme.accentSoft,borderColor:chartTheme.accent,borderWidth:2,borderRadius:12,maxBarThickness:48}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      scales:{x:{title:{display:true,text:'students'},grid:{display:false},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}},
+             y:{min:0,suggestedMax:computeSuggestedMax([{data:values}]),title:{display:true,text:'score (scaled 0–100)'},grid:{color:chartTheme.border},ticks:{color:chartTheme.inkMuted,font:{family:'DM Sans'}}}},
+      plugins:{legend:{display:false},tooltip:{callbacks:{label(ctx){return `${ctx.parsed.y} / 100`;}}}}
+    }}));
+}
+function computeSuggestedMax(datasets){
+  const values=datasets.flatMap(ds=>ds.data||[]).filter(v=>typeof v==='number');
+  if(!values.length) return 100;
+  return Math.max(100,Math.ceil((Math.max(...values)+10)/10)*10);
+}
+</script>
+
+</body></html>

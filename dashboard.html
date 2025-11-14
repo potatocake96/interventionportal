@@ -1,0 +1,205 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>dashboard</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+<script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+</head><body onload="const me=ensureAuth(['teacher','admin','IT']); navActive('nav-dashboard'); render()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="metric-grid">
+      <div class="metric-card" data-animate="0">
+        <div class="kicker">tier 3 cohort</div>
+        <div class="value" id="cohortName">—</div>
+        <div class="cohort-control" data-role="admin,IT">
+          <label class="field-label" for="cohortSwitcher">view</label>
+          <select id="cohortSwitcher"></select>
+        </div>
+        <div class="chips"><span class="badge" id="studentCount">0 students</span><span class="badge" id="sessionCount">0 sessions</span></div>
+      </div>
+      <div class="metric-card" data-animate="1">
+        <div class="kicker">overall (latest)</div>
+        <div class="value" id="avgOverall">—</div>
+        <div class="caption">average of fluency + comprehension (scaled)</div>
+      </div>
+      <div class="metric-card" data-animate="2">
+        <div class="kicker">engagement (latest)</div>
+        <div class="value" id="avgEng">—</div>
+        <div class="caption">avg of recent survey scores</div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-band">
+    <div class="card card-pad spotlight" data-animate="0">
+      <div class="spotlight-inner">
+        <div class="radial" id="growthVisual"><span id="growthVisualValue">—</span></div>
+        <div class="spotlight-copy">
+          <div class="kicker">growth insight</div>
+          <div class="h1" id="growthHeadline">tracking progress</div>
+          <p class="lede" id="growthNarrative">live averages will populate once session data is available.</p>
+        </div>
+      </div>
+    </div>
+  </section>
+
+  <section class="page-band">
+    <div class="card card-pad" data-animate="1">
+      <div class="h1">average scores over time</div>
+      <div class="small">fluency (scaled wcpm), comprehension and overall — shown per session date</div>
+      <div class="chart-wrap"><canvas id="cohortMulti"></canvas></div>
+    </div>
+  </section>
+
+  <section class="page-band">
+    <div class="card card-pad" data-animate="2">
+      <div class="h1">latest per-student snapshot</div>
+      <div class="small">overall score (0–100) for each student</div>
+      <div class="chart-wrap"><canvas id="studentBars"></canvas></div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+let charts=[];
+const DASHBOARD_SCOPE_KEY='dashboard_scope';
+let dashboardScope=localStorage.getItem(DASHBOARD_SCOPE_KEY)||'mine';
+function populateSwitcher(select, options,value){
+  if(!select) return;
+  select.innerHTML='';
+  options.forEach(opt=>{const option=document.createElement('option'); option.value=opt.value; option.textContent=opt.label; select.appendChild(option);});
+  select.value=value;
+}
+function render(){
+  const me=Auth.me();
+  const cohorts=API.cohorts();
+  const isManager=(me.role==='admin'||me.role==='IT');
+  if(!isManager){ dashboardScope='mine'; }
+  if(isManager && dashboardScope==='mine'){ dashboardScope='all'; }
+  if(isManager && dashboardScope!=='all' && dashboardScope!=='mine'){
+    const exists=cohorts.some(c=>c.id===dashboardScope);
+    if(!exists) dashboardScope='all';
+  }
+  const select=document.getElementById('cohortSwitcher');
+  if(select){
+    if(isManager){
+      const options=[{value:'all',label:'all sites (collated)'}].concat(cohorts.map(c=>({value:c.id,label:c.name})));
+      const currentValue=(dashboardScope==='mine')?(me.cohortId||'all'):dashboardScope;
+      populateSwitcher(select,options,currentValue);
+      select.onchange=e=>{dashboardScope=e.target.value; localStorage.setItem(DASHBOARD_SCOPE_KEY,dashboardScope); render();};
+      select.parentElement.style.display='';
+    }else{
+      select.parentElement.style.display='none';
+    }
+  }
+  const selectedId = (dashboardScope==='all')? null : (dashboardScope==='mine'? me.cohortId : dashboardScope);
+  const cohortLabel = selectedId? (cohorts.find(c=>c.id===selectedId)?.name||'—') : 'all sites';
+  cohortName.textContent = cohortLabel;
+  const students = selectedId? API.students({cohortId:selectedId}):API.students();
+  const sessions = selectedId? API.sessions({cohortId:selectedId}):API.sessions();
+  studentCount.textContent = students.length + ' students';
+  sessionCount.textContent = sessions.length + ' sessions';
+  const latestOverall = students.map(s=>{const rows=API.sessions({studentId:s.id}); const last=rows[rows.length-1]; return last? overallFrom(last):null;}).filter(v=>typeof v==='number');
+  const overallNow = latestOverall.length? Math.round(latestOverall.reduce((a,b)=>a+b,0)/latestOverall.length):0;
+  avgOverall.textContent = (latestOverall.length? overallNow + '/100':'—');
+  const surveyRows = selectedId? API.surveys({cohortId:selectedId}):API.surveys();
+  const engagementValues=surveyRows.map(s=>typeof s.engagementAvg==='number'?s.engagementAvg:s.total).filter(v=>typeof v==='number');
+  const engagementNow=engagementValues.length? Math.round(engagementValues.reduce((a,b)=>a+b,0)/engagementValues.length):0;
+  avgEng.textContent=engagementValues.length? engagementNow + '/100':'—';
+  const byDate={};
+  sessions.forEach(r=>{(byDate[r.date]||(byDate[r.date]=[])).push(r);});
+  const labels=Object.keys(byDate).sort();
+  const metricIds=new Set();
+  sessions.forEach(r=>{Object.keys(r.metrics||{}).forEach(id=>metricIds.add(id));});
+  const paletteBase=['#0ea5e9','#38bdf8','#22d3ee','#818cf8','#f97316','#10b981'];
+  const colorMap={comprehension:'#22d3ee',fluency:'#0ea5e9'};
+  charts.forEach(c=>c.destroy()); charts=[];
+  const styles=getComputedStyle(document.documentElement);
+  const accent=styles.getPropertyValue('--accent').trim()||'#0ea5e9';
+  const accentSoft=styles.getPropertyValue('--accent-soft').trim()||'rgba(14,165,233,.12)';
+  const inkSoft=styles.getPropertyValue('--ink-soft').trim()||'#475569';
+  const inkMuted=styles.getPropertyValue('--ink-muted').trim()||'#64748b';
+  const borderCol=styles.getPropertyValue('--border').trim()||'rgba(15,23,42,.08)';
+  const metricDatasets=[];
+  let paletteIndex=0;
+  metricIds.forEach(id=>{
+    const data=labels.map(date=>{
+      const vals=(byDate[date]||[]).map(row=>metricValue(row,id)).filter(v=>typeof v==='number');
+      return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+    });
+    if(data.every(v=>v==null)) return;
+    const color=colorMap[id]||paletteBase[(paletteIndex++)%paletteBase.length];
+    metricDatasets.push({label:id.replace(/_/g,' '), data, tension:.4, spanGaps:true, borderWidth:3, borderColor:color, backgroundColor:color+'22', fill:false});
+  });
+  const overallSeries=labels.map(date=>{
+    const vals=(byDate[date]||[]).map(overallFrom).filter(v=>typeof v==='number');
+    return vals.length? Math.round(vals.reduce((a,b)=>a+b,0)/vals.length):null;
+  });
+  const overallFiltered=overallSeries.filter(v=>v!=null);
+  const firstOverall=overallFiltered.length? overallFiltered[0]:0;
+  const lastOverall=overallFiltered.length? overallFiltered[overallFiltered.length-1]:overallNow;
+  const gain=(lastOverall||0)-(firstOverall||0);
+  growthVisual.style.setProperty('--fill', Math.min(100,Math.max(0,lastOverall||0)));
+  growthVisualValue.textContent = overallFiltered.length? (lastOverall + '/100') : '—';
+  if(overallFiltered.length){
+    growthHeadline.textContent=(gain>=0?'+':'−')+Math.abs(gain)+' point change';
+    const sessionsCount=overallFiltered.length;
+    const subject=isManager&&dashboardScope==='all'?'network':'cohort';
+    growthNarrative.textContent=`${subject} averages moved from ${firstOverall}/100 to ${lastOverall}/100 across ${sessionsCount} session${sessionsCount===1?'':'s'}. celebrate the story with your team.`;
+  }else{
+    growthHeadline.textContent='tracking progress';
+    growthNarrative.textContent='as soon as session entries land here, you will see the lift visualised for a quick story to share with staff.';
+  }
+  const datasets=[...metricDatasets,{label:'overall',data:overallSeries,tension:.4,spanGaps:true,borderWidth:3,borderColor:'#0f172a',backgroundColor:'#0f172a22',fill:false}];
+  const allValues=datasets.flatMap(ds=>ds.data||[]).filter(v=>typeof v==='number');
+  const suggestedMax=allValues.length?Math.ceil((Math.max(...allValues)+10)/10)*10:100;
+  charts.push(new Chart(document.getElementById('cohortMulti'), {
+    type:'line',
+    data:{labels,datasets},
+    options:{responsive:true,maintainAspectRatio:false,interaction:{mode:'index',intersect:false},
+      scales:{x:{title:{display:true,text:'session date'},grid:{color:borderCol},ticks:{color:inkMuted,font:{family:'DM Sans'}}},
+             y:{min:0,suggestedMax,title:{display:true,text:'score (scaled 0–100)'},grid:{color:borderCol},ticks:{color:inkMuted,font:{family:'DM Sans'}}}},
+      plugins:{legend:{position:'top',labels:{usePointStyle:true,color:inkSoft,font:{family:'DM Sans',size:12}}}}
+    }
+  }));
+  const names=students.map(s=>s.name);
+  const lastSnapshots=students.map(s=>{const rows=API.sessions({studentId:s.id}); return rows[rows.length-1]||null;});
+  const barData=lastSnapshots.map(row=>row? overallFrom(row):0);
+  const barMax=barData.length?Math.max(...barData):0;
+  charts.push(new Chart(document.getElementById('studentBars'),{
+    type:'bar',
+    data:{labels:names,datasets:[{label:'overall (0–100)',data:barData,backgroundColor:accentSoft,borderColor:accent,borderWidth:2,borderRadius:12,maxBarThickness:48}]},
+    options:{responsive:true,maintainAspectRatio:false,
+      scales:{x:{title:{display:true,text:'students'},grid:{display:false},ticks:{color:inkMuted,font:{family:'DM Sans'}}},
+             y:{min:0,suggestedMax:Math.max(100,Math.ceil((barMax+10)/10)*10),title:{display:true,text:'score (scaled 0–100)'},grid:{color:borderCol},ticks:{color:inkMuted,font:{family:'DM Sans'}}}},
+      plugins:{legend:{display:false},tooltip:{callbacks:{label(ctx){return `${ctx.parsed.y} / 100`;}}}}
+    }
+  }));
+}
+</script>
+
+</body></html>

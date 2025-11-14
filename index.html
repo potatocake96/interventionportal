@@ -1,0 +1,35 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Indie Literacy Intervention Portal — Login</title>
+<link rel="stylesheet" href="styles.css"/>
+<script src="app.js"></script>
+</head><body class="login-page">
+<main class="container hero">
+  <div class="card card-pad" data-animate="0" style="max-width:720px;width:100%">
+    <div class="kicker">welcome</div>
+    <div class="h1">sign in to continue</div>
+    <p class="lede">track accuracy, rate, comprehension and engagement. this demo keeps data in local storage today while integrations are prepared.</p>
+    <div class="section grid cols-2">
+      <div><label>email</label><input id="email" placeholder="name@indie.edu" value="simon@indie.edu"/></div>
+      <div><label>role</label><select id="role"><option value="teacher">teacher</option><option value="admin">admin</option><option value="student">student</option><option value="IT">IT staff</option></select></div>
+      <div><label>cohort / site</label><select id="cohort"></select></div>
+    </div>
+    <div class="chips"><button class="btn" id="loginBtn">sign in</button><span class="small">demo only • local storage</span></div>
+  </div>
+  <div class="shapes"><div class="shape blue"></div><div class="shape dark"></div></div>
+</main>
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+<script>
+const cs=document.getElementById('cohort'); API.cohorts().forEach(c=>{const o=document.createElement('option'); o.value=c.id; o.textContent=c.name; cs.appendChild(o)});
+role.addEventListener('change',()=>{
+  document.body.setAttribute('data-role',role.value);
+});
+document.body.setAttribute('data-role',role.value);
+document.getElementById('loginBtn').onclick=()=>{
+  const currentRole=role.value;
+  Auth.login({email:email.value, role:currentRole, cohortId:cohort.value});
+  if(currentRole==='student') location.href='survey.html';
+  else location.href='dashboard.html';
+};
+</script>
+</body></html>

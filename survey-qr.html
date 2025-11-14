@@ -1,0 +1,137 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>engagement survey</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+</head><body>
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="card card-pad" data-animate="0" style="max-width:720px;width:100%">
+      <div class="kicker">student engagement (emoji)</div>
+      <p class="small" style="margin-bottom:24px">tap the face that best fits how the session felt today.</p>
+      <div class="section" id="qWrap"></div>
+      <div class="form-actions section"><button class="btn" onclick="saveSv()">submit</button></div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<script>
+const EMOJI=[{e:'😞',v:20},{e:'🙁',v:40},{e:'😐',v:60},{e:'🙂',v:80},{e:'😄',v:100}];
+const ENGAGEMENT_QUESTIONS=['i felt focused today','i participated actively','i understood the tasks','i felt confident reading','i enjoyed the session'];
+
+let currentStudentId=null;
+let currentDate=new Date().toISOString().split('T')[0];
+
+function setup(){
+  const params=new URLSearchParams(location.search);
+  const studentId=params.get('student');
+  if(!studentId){
+    document.body.innerHTML='<div class="page"><div class="card card-pad"><p class="h1">student not found</p><p class="lede">please scan a valid qr code</p></div></div>';
+    return;
+  }
+  currentStudentId=studentId;
+  const db={
+    get(key,fallback){
+      try{return JSON.parse(localStorage.getItem(key))??fallback;}catch(e){return fallback;}
+    }
+  };
+  const students=db.get('students',[]);
+  const student=students.find(s=>s.id===studentId);
+  if(!student){
+    document.body.innerHTML='<div class="page"><div class="card card-pad"><p class="h1">student not found</p><p class="lede">please scan a valid qr code</p></div></div>';
+    return;
+  }
+  buildQuestionSets();
+  document.querySelector('.kicker').textContent=`engagement survey for ${student.name}`;
+}
+
+function buildQuestionSets(){
+  const wrap=document.getElementById('qWrap');
+  wrap.innerHTML='';
+  const block=document.createElement('div');
+  block.className='question-set';
+  const header=document.createElement('div');
+  header.className='set-heading';
+  header.innerHTML=`<div class="small">engagement pulse</div><p>energy and attention during the session</p>`;
+  block.appendChild(header);
+  ENGAGEMENT_QUESTIONS.forEach((q,qi)=>{
+    const sec=document.createElement('div');
+    sec.className='set-question';
+    sec.innerHTML=`<div class="small" style="text-align:left"><strong>${qi+1}.</strong> ${q}</div>`;
+    const row=document.createElement('div');
+    row.className='emoji-row';
+    row.id=`engagement-${qi}`;
+    EMOJI.forEach(opt=>{
+      const b=document.createElement('button');
+      b.type='button';
+      b.className='btn secondary';
+      b.textContent=opt.e;
+      b.setAttribute('data-v',opt.v);
+      b.addEventListener('click',()=>{
+        [...row.children].forEach(c=>c.classList.remove('active'));
+        b.classList.add('active');
+      });
+      row.appendChild(b);
+    });
+    sec.appendChild(row);
+    block.appendChild(sec);
+  });
+  wrap.appendChild(block);
+}
+
+function saveSv(){
+  if(!currentStudentId){
+    alert('student not found');
+    return;
+  }
+  const wrap=document.getElementById('qWrap');
+  const engagement=[];
+  for(let i=0;i<ENGAGEMENT_QUESTIONS.length;i++){
+    const row=document.getElementById(`engagement-${i}`);
+    if(!row) continue;
+    const active=row.querySelector('.active');
+    if(!active){
+      alert(`please answer question ${i+1}`);
+      return;
+    }
+    engagement.push(Number(active.getAttribute('data-v')));
+  }
+  const avg=Math.round(engagement.reduce((a,b)=>a+b,0)/engagement.length);
+  const db={
+    get(key,fallback){
+      try{return JSON.parse(localStorage.getItem(key))??fallback;}catch(e){return fallback;}
+    },
+    set(key,value){localStorage.setItem(key,JSON.stringify(value));},
+    push(key,item){const arr=db.get(key,[]); arr.push(item); db.set(key,arr); return arr;},
+    uid(prefix='id'){return `${prefix}_${Math.random().toString(36).slice(2,10)}`;}
+  };
+  const survey={
+    id:db.uid('sv'),
+    studentId:currentStudentId,
+    date:currentDate,
+    engagement,
+    impact:[],
+    engagementAvg:avg,
+    impactAvg:0,
+    notes:'',
+    comment:''
+  };
+  db.push('surveys',survey);
+  document.body.innerHTML='<div class="page"><div class="card card-pad"><p class="h1">thank you!</p><p class="lede">your responses have been saved</p></div></div>';
+}
+
+setup();
+</script>
+</body></html>
+

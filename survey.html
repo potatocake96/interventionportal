@@ -1,0 +1,220 @@
+<!doctype html><html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>engagement survey</title>
+<link rel="stylesheet" href="styles.css"/>
+<script defer src="app.js"></script>
+</head><body onload="const me=ensureAuth(['student','teacher','admin','IT']); navActive('nav-survey'); setup()">
+
+<div class="nav">
+  <div class="nav-inner">
+    <div class="nav-brand">
+      <a class="logo" href="dashboard.html"><span class="accent">indie</span><span class="logo-text">literacy intervention portal</span></a>
+    </div>
+    <button class="nav-toggle" type="button" aria-label="toggle navigation" aria-expanded="false">menu</button>
+    <nav class="nav-links" aria-label="primary navigation">
+      <a id="nav-dashboard" href="dashboard.html" data-role="teacher,admin,IT">dashboard</a>
+      <a id="nav-students" href="students.html" data-role="teacher,admin,IT">students</a>
+      <a id="nav-sessions" href="sessions.html" data-role="teacher,admin,IT">scores</a>
+      <a id="nav-survey" href="survey.html" data-role="student,teacher,admin,IT">engagement</a>
+      <a id="nav-reports" href="reports.html" data-role="teacher,admin,IT">reports</a>
+      <a id="nav-admin" href="admin.html" data-role="admin,IT">admin</a>
+    </nav>
+    <div class="nav-user">
+      <span class="chip" id="userName">signed out</span>
+      <button class="btn ghost" onclick="Auth.logout(); location.href='index.html'">sign out</button>
+    </div>
+  </div>
+</div>
+
+<main class="page">
+  <section class="page-band">
+    <div class="card card-pad" data-animate="0" style="max-width:720px;width:100%">
+      <div class="kicker">student engagement (emoji)</div>
+      <p class="small" style="margin-bottom:18px">tap the face that best fits how the session felt today. the second row of prompts captures how ready the student feels to apply the learning.</p>
+      <div class="chips" style="justify-content:flex-end;margin-bottom:10px"><button class="btn secondary" type="button" id="qrBtn">show qr code</button></div>
+      <div class="form-grid">
+        <div><label>student</label><select id="svStudent"></select></div>
+        <div><label>date</label><input id="svDate" type="date"/></div>
+      </div>
+      <div class="section" id="qWrap"></div>
+      <div class="form-actions section"><button class="btn" onclick="saveSv()">submit</button></div>
+    </div>
+  </section>
+
+  <section class="page-band align-start">
+    <div class="card card-pad" data-animate="1">
+      <div class="kicker">latest responses</div>
+      <p class="small" style="margin-bottom:18px">track the most recent ten entries. averages help staff quickly celebrate wins or spot dips.</p>
+      <div class="table-wrap">
+        <table class="table" id="svTable"><thead><tr><th>date</th><th>student</th><th>eng avg</th><th>impact avg</th><th>engagement (q1–q5)</th><th>impact (q1–q5)</th><th>reflection note</th><th>comment</th></tr></thead><tbody></tbody></table>
+      </div>
+    </div>
+  </section>
+</main>
+
+<div class="footer">© <span class="accent">indie</span> school • literacy intervention</div>
+
+<div class="qr-modal" id="qrModal" aria-hidden="true">
+  <div class="qr-content">
+    <button class="qr-close" type="button" aria-label="close qr">×</button>
+    <div class="kicker" style="margin-bottom:12px">scan to open</div>
+    <div class="small" id="qrStudentLabel" style="margin-bottom:12px;color:var(--ink-soft)">choose a student to generate their link.</div>
+    <div class="qr-code"><img id="qrImage" alt="qr code linking to the engagement survey"/></div>
+    <p class="small" style="margin-top:12px">share this with students so they can launch the engagement survey instantly.</p>
+  </div>
+</div>
+
+<script>
+const EMOJI=[{e:'😞',v:20},{e:'🙁',v:40},{e:'😐',v:60},{e:'🙂',v:80},{e:'😄',v:100}];
+const ENGAGEMENT_QUESTIONS=['i felt focused today','i participated actively','i understood the tasks','i felt confident reading','i enjoyed the session'];
+const IMPACT_QUESTIONS=['i feel like what i learnt today will help in class','this intervention feels right for me','i can explain this strategy to someone else','i know when to use today\'s skill','i feel supported during these lessons'];
+const QUESTION_SETS=[
+  {id:'engagement',label:'engagement pulse',hint:'energy and attention during the session',questions:ENGAGEMENT_QUESTIONS},
+  {id:'impact',label:'impact reflection',hint:'confidence applying the intervention',questions:IMPACT_QUESTIONS}
+];
+function setup(){
+  const me=Auth.me();
+  svDate.valueAsDate=new Date();
+  const scoped=(me.role==='teacher'||me.role==='student');
+  const roster=scoped? API.students({cohortId:me.cohortId}):API.students();
+  svStudent.innerHTML='';
+  roster.forEach(s=>{const o=document.createElement('option'); o.value=s.id; o.textContent=s.name; svStudent.appendChild(o);});
+  const params=new URLSearchParams(location.search);
+  const pinned=params.get('student');
+  if(pinned && roster.some(s=>s.id===pinned)){
+    svStudent.value=pinned;
+    if(history.replaceState){ history.replaceState({},'',location.pathname); }
+  } else if(roster.length){
+    svStudent.value=roster[0].id;
+  }
+  buildQuestionSets();
+  prepareQr();
+  render();
+}
+function buildQuestionSets(){
+  const wrap=document.getElementById('qWrap');
+  wrap.innerHTML='';
+  QUESTION_SETS.forEach(set=>{
+    const block=document.createElement('div');
+    block.className='question-set';
+    const header=document.createElement('div');
+    header.className='set-heading';
+    header.innerHTML=`<div class="small">${set.label}</div><p>${set.hint}</p>`;
+    block.appendChild(header);
+    set.questions.forEach((q,qi)=>{
+      const sec=document.createElement('div');
+      sec.className='set-question';
+      sec.innerHTML=`<div class="small" style="text-align:left"><strong>${qi+1}.</strong> ${q}</div>`;
+      const row=document.createElement('div');
+      row.className='emoji-row';
+      row.id=`${set.id}-${qi}`;
+      EMOJI.forEach(opt=>{
+        const b=document.createElement('button');
+        b.type='button';
+        b.className='btn secondary';
+        b.textContent=opt.e;
+        b.setAttribute('data-v',opt.v);
+        b.addEventListener('click',()=>{
+          [...row.children].forEach(c=>c.classList.remove('active'));
+          b.classList.add('active');
+        });
+        row.appendChild(b);
+      });
+      sec.appendChild(row);
+      block.appendChild(sec);
+    });
+    wrap.appendChild(block);
+  });
+  wrap.appendChild(document.createElement('hr'));
+  const subjective=document.createElement('div');
+  subjective.innerHTML='<label>reflection note (optional)</label><textarea id="svNotes" rows="2" placeholder="describe how today connects with classwork"></textarea>';
+  wrap.appendChild(subjective);
+  const com=document.createElement('div');
+  com.innerHTML='<label>comment (optional)</label><textarea id="svC" rows="3"></textarea>';
+  wrap.appendChild(com);
+}
+function readAnswers(setId,count){
+  const vals=[];
+  for(let i=0;i<count;i++){
+    const row=document.getElementById(`${setId}-${i}`);
+    if(!row){ vals.push(0); continue; }
+    const sel=[...row.children].find(c=>c.classList.contains('active'));
+    vals.push(sel? Number(sel.getAttribute('data-v')):0);
+  }
+  return vals;
+}
+function averageScores(arr){
+  const filtered=arr.filter(v=>typeof v==='number'&&v>0);
+  return filtered.length? Math.round(filtered.reduce((a,b)=>a+b,0)/filtered.length):null;
+}
+function saveSv(){
+  const me=Auth.me();
+  const engagement=readAnswers('engagement',ENGAGEMENT_QUESTIONS.length);
+  const impact=readAnswers('impact',IMPACT_QUESTIONS.length);
+  const engagementAvg=averageScores(engagement);
+  const impactAvg=averageScores(impact);
+  const note=document.getElementById('svNotes');
+  const payloadStudent=svStudent.value;
+  const student=API.students().find(s=>s.id===payloadStudent);
+  const recordDate=svDate.value || new Date().toISOString().slice(0,10);
+  API.addSurvey({
+    studentId:payloadStudent,
+    cohortId:student?.cohortId||me.cohortId||null,
+    date:recordDate,
+    engagement,
+    engagementAvg,
+    impact,
+    impactAvg,
+    notes:note.value.trim(),
+    comment:svC.value.trim()
+  });
+  svC.value='';
+  note.value='';
+  document.querySelectorAll('.emoji-row .btn.secondary.active').forEach(btn=>btn.classList.remove('active'));
+  render();
+}
+function render(){
+  const me=Auth.me();
+  const body=document.querySelector('#svTable tbody');
+  body.innerHTML='';
+  const map=Object.fromEntries(API.students().map(s=>[s.id,s.name]));
+  const scope=(me.role==='teacher'||me.role==='student') && me.cohortId? {cohortId:me.cohortId}:{};
+  const rows=API.surveys(scope).slice(-10).reverse();
+  rows.forEach(r=>{
+    const engAvg=typeof r.engagementAvg==='number'?r.engagementAvg:'—';
+    const impactAvg=typeof r.impactAvg==='number'?r.impactAvg:'—';
+    const tr=document.createElement('tr');
+    tr.innerHTML=`<td>${r.date}</td><td>${map[r.studentId]||'—'}</td><td>${engAvg}</td><td>${impactAvg}</td><td>${(r.engagement||[]).join(' / ')||'—'}</td><td>${(r.impact||[]).join(' / ')||'—'}</td><td>${r.notes||''}</td><td>${r.comment||''}</td>`;
+    body.appendChild(tr);
+  });
+}
+function prepareQr(){
+  const modal=document.getElementById('qrModal');
+  const btn=document.getElementById('qrBtn');
+  const close=modal.querySelector('.qr-close');
+  const img=document.getElementById('qrImage');
+  const label=document.getElementById('qrStudentLabel');
+  const baseUrl=location.origin+location.pathname.replace(/[^/]*$/, '');
+  const surveyUrl=`${baseUrl}survey-qr.html`;
+  const updateImage=()=>{
+    const studentId=svStudent.value;
+    if(!studentId){
+      label.textContent='choose a student to generate their link.';
+      img.src=`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(surveyUrl)}`;
+      return;
+    }
+    const studentName=svStudent.options[svStudent.selectedIndex]?.textContent||'';
+    const shareUrl=`${surveyUrl}?student=${encodeURIComponent(studentId)}`;
+    img.src=`https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=${encodeURIComponent(shareUrl)}`;
+    label.textContent=studentName?`share with ${studentName}`:'student-specific link ready';
+  };
+  const openModal=()=>{ modal.setAttribute('aria-hidden','false'); modal.classList.add('open'); };
+  const closeModal=()=>{ modal.setAttribute('aria-hidden','true'); modal.classList.remove('open'); };
+  btn.addEventListener('click',openModal);
+  close.addEventListener('click',closeModal);
+  modal.addEventListener('click',e=>{ if(e.target===modal) closeModal(); });
+  svStudent.addEventListener('change',updateImage);
+  updateImage();
+}
+</script>
+</body></html>
